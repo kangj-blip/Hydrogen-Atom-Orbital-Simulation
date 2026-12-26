@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Hydrogen Atom</title>
+
+  <style>
+
+    :root{color-scheme: dark} * {box-sizing: border-box}
+    
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #191f26;
+      color: #e8edf2;
+      font: 14px system-ui, sans-serif;
+    }
+
+    #hud a {
+      pointer-events: auto;
+      cursor: pointer;
+      color: rgba(250, 95, 247, 1);
+    }
+    
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    
+    #hud {
+      position: fixed;
+      left: 14px;
+      top: 12px;padding: 10px 13px;
+      background: #10151bcc;
+      border: 1px solid white;
+      border-radius: 8px;
+      pointer-events: none;
+      line-height: 1.5;
+      max-width: calc(100vw - 28px);
+    }
+    
+    #status {
+      color: white;
+    }
+    
+    #controls {
+      position:  fixed;
+      right: 14px;
+      top: 12px;
+      width: min(290px,calc(100vw - 28px));
+      padding: 14px 16px;
+      background: #10151beB;
+      border: 1px solid white;
+      border-radius: 10px;
+      box-shadow: 0 8px 30px #0005;
+    }
+    
+    #controls h2 {
+      font-size: 15px;
+      margin: 0 0 12px;
+      font-weight: 650
+    } 
+
+    .control {
+      margin: 12px 0 14px
+    }
+    
+    .control-head{
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 6px;
+    }
+    
+    .control-head label {
+      font-weight: 600}.value{font-variant-numeric: tabular-nums;
+      color: white;
+      font-weight: 700;
+    }
+    
+    input[type = range] {
+      width: 100%;
+      accent-color: rgba(250, 95, 247, 1);
+      cursor: grab;
+    }
+    
+    #orbital {
+      display:  none;
+      font-size: 12px;
+      color: #aebdca;
+      margin-top: 10px;
+      line-height: 1.45;
+    }
+        
+    @media(max-width: 600px) {
+      #controls {
+        top: auto;
+        bottom: 12px;
+        right: 12px;
+        width: min(260px,calc(100vw - 24px));
+        padding: 11px 13px}#hud{top: 12px;
+        left: 12px;
+      }
+    }
+
+  </style></head>
+
+  <body>
+
+  <canvas id="view"></canvas>
+
+  <div id="hud"><b>Hydrogen Atom Orbital Simulation</b><br><a href="https://github.com/kangj-blip/Hydrogen-Atom-Orbital-Simulation">See Github Repo here</a><br><span id="status"></span></div>
+
+  <section id="controls" aria-label="Quantum number controls">
+
+    <h2>Quantum numbers</h2>
+
+    <div class="control">
+      <div class="control-head">
+        <label for="nSlider">n principal</label>
+        <output class="value" id="nValue">3</output>
+      </div>
+      <input id="nSlider" type="range" min="1" max="8" step="1" value="3">
+    </div>
+
+    <div class="control">
+      <div class="control-head">
+        <label for="lSlider">l angular</label>
+        <output class="value" id="lValue">1</output>
+      </div>
+      <input id="lSlider" type="range" min="0" max="2" step="1" value="1">
+    </div>
+    
+    <div class="control">
+      <div class="control-head">
+        <label for="mSlider">m magnetic</label>
+        <output class="value" id="mValue">0</output>
+      </div>
+      <input id="mSlider" type="range" min="-1" max="1" step="1" value="0">
+    </div>
+    <div id="orbital">Allowed values: n ≥ 1, 0 ≤ l &lt; n, −l ≤ m ≤ l.</div>
+
+  </section>
+
+
+  <script>
+  'use strict';
+
+  const WINDOW_WIDTH = 800, WINDOW_HEIGHT = 600, PI = Math.PI, a0 = 1;
+  const NUM_PARTICLES = 500000, hideCorner = true;
+  let set_n = 3, set_l = 1, set_m = 0;
+  const canvas = document.getElementById('view'), statusEl = document.getElementById('status');
+  const nSlider = document.getElementById('nSlider'),lSlider = document.getElementById('lSlider'),mSlider = document.getElementById('mSlider');
+  const nValue = document.getElementById('nValue'),lValue = document.getElementById('lValue'),mValue = document.getElementById('mValue');
+  const gl = canvas.getContext('webgl2',{antialias: true,alpha: false});
+  if (!gl) {
+    statusEl.textContent = 'WebGL 2 unavailable';
+    throw new Error('WebGL 2 unavailable');
+  }
+
+  function assocLaguerre(j,k,rho) {
+    if (j === 0) return 1;
+    if (j === 1) return 1+k-rho;
+    let L0 = 1, L1 = 1 + k - rho, Ln = 0;
+    for (let i = 2; i <= j; i++) {
+      Ln = ((2 * i - 1 + k - rho) * L1 - (i - 1 + k) * L0) / i;
+      L0 = L1; 
+      L1 = Ln;
+    }
+    return L1;
+  }
+  
+  function assocLegendre(l,m,x) {
+    if (m > l) return 0;
+    let pmm = 1; 
+    if (m > 0) {
+      const s = Math.sqrt(Math.max(0,(1 - x) * (1 + x)));
+      let fact = 1;
+      for (let i = 1; i <= m; i++) {
+        pmm *= -fact * s;
+        fact += 2; 
+      }
+    }
+    if (l === m) return pmm;
+    let pmmp1 = x * (2 * m + 1) * pmm;
+    if(l === m + 1) return pmmp1;
+    let pll = 0;
+    for (let ll = m + 2; ll <= l; ll++) {
+      pll = (x * (2 * ll - 1) * pmmp1 - (ll + m - 1) * pmm) / (ll - m);
+      pmm = pmmp1;
+      pmmp1 = pll;
+    }
+    return pll;
+  }
+  
+  function logGamma(z) { 
+   const p=[676.5203681218851,-1259.1392167224028,771.3234287776531,-176.6150291621406,12.507343278686905,-0.13857109526572012,9.984369578019572e-6,1.5056327351493116e-7];
+   if (z < 0.5) return Math.log(Math.PI) - Math.log(Math.sin(Math.PI * z)) - logGamma(1 - z);
+   z -= 1;
+   let x = 0.99999999999980993;
+   for (let i = 0; i < p.length; 
+    i++) x += p[i] / (z + i + 1);
+    const t = z + p.length - 0.5;
+  return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(x);
+  }
+  
+
+
+  function findRadial(n,l,r) {
+    const rho = 2 * r / (n * a0),k = 2 * l + 1,j = n - l - 1,L = assocLaguerre(j,k,rho);
+    const norm = Math.sqrt(Math.pow(2 / (n * a0),3) * Math.exp(logGamma(j + 1) - Math.log(2 * n) - logGamma(n + l + 1)));
+    return norm * Math.exp(-rho / 2) * Math.pow(rho,l) * L;
+  }
+  
+  function findAngular(l,m,theta,phi) {
+    const am = Math.abs(m),leg = assocLegendre(l,am,Math.cos(theta));
+    const norm = Math.sqrt(((2 * l + 1) * Math.exp(logGamma(l - am + 1))) / (4 * PI * Math.exp(logGamma(l + am + 1))));
+    let re = norm * leg * Math.cos(m * phi);
+    if (m < 0 && am % 2 === 1) re = -re;
+    return re;
+  }
+  
+  function makeDistribution(min,max,count,pdf) {
+    const values = new Float64Array(count + 1),cdf = new Float64Array(count + 1),dx = (max - min) / count;
+    for (let i = 0;i <= count;i++) values[i] = min + i * dx;
+    let prev = pdf(values[0]);
+    for (let i = 1;i <= count;i++) {
+      const cur = pdf(values[i]);
+      cdf[i] = cdf[i - 1] + 0.5 * (prev + cur) * dx;prev = cur;
+    }
+    const total = cdf[count];
+    if (!(total > 0)) throw Error('invalid probability distribution');
+    for (let i = 0;i <= count;i++) cdf[i] /= total;
+      return {values,cdf,sample(u) {
+        let lo = 0,hi = count;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (cdf[mid] < u) lo = mid + 1;
+          else hi = mid;
+        }
+        if (lo === 0) return values[0];
+        const t = (u - cdf[lo - 1]) / (cdf[lo] - cdf[lo - 1]);
+        return values[lo - 1] + t * (values[lo] - values[lo - 1]);
+      }
+    };
+  }
+  
+  function colorFor(psi,maxPsi) {
+    if (maxPsi <= 0) return [0,0,0];
+    const t = Math.max(0,Math.min(1,Math.abs(psi) / maxPsi)),s = t * t * (3 - 2 * t);
+    const mix = (a,b,t) => a.map((v,i) => v + (b[i] - v) * t);
+    const white = [1,1,1],yellow = [1,.917647,.443137],orange = [.988235,.576471,.133333],red = [1,.101961,.431373],purple = [.384314,.027451,.780392],black = [0,0,0];
+    if (psi < 0) return mix(black,purple,s * 5);
+    if (s < .4) return mix(purple,red,s * 4);
+    if (s < .6) return mix(red,orange,s * 3);
+    if (s < .8) return mix(orange,yellow,s * 3);
+    return mix(yellow,white,s * 5);
+  }
+  
+  function generateParticles(n,l,m) {
+    if (n < 1 || l < 0 || l >= n || Math.abs(m) > l) throw Error('invalid quantum numbers');
+    const rMax = 20 * n * n * a0;
+    const radial = makeDistribution(0,rMax,12000,r => {
+      const R = findRadial(n,l,r);
+      return r * r * R * R;
+    });
+    const angular = makeDistribution(-1,1,4096,mu => {const th = Math.acos(Math.max(-1,Math.min(1,mu)));const y = findAngular(l,m,th,0);
+      return y * y;
+    });
+    const positions = [],psis = [];
+    let maxPsi = 0;
+    for (let i = 0;i < NUM_PARTICLES;i++) {
+      const r = radial.sample(Math.random()),mu = angular.sample(Math.random()),theta = Math.acos(Math.max(-1,Math.min(1,mu))),phi = 2 * PI * Math.random();
+    const x = r * Math.sin(theta) * Math.cos(phi),y = r * Math.cos(theta),z = r * Math.sin(theta) * Math.sin(phi);
+    if (hideCorner && x > 0 && z > 0) continue;
+    const psi = findRadial(n,l,r) * findAngular(l,m,theta,phi);
+    positions.push(x,y,z);
+    psis.push(psi);
+    maxPsi = Math.max(maxPsi,Math.abs(psi));
+  }
+
+  const colors = new Float32Array(psis.length * 3);
+  for (let i = 0;i < psis.length;i++) colors.set(colorFor(psis[i],maxPsi),i * 3);
+    return {
+      positions:new Float32Array(positions),colors,count:psis.length};
+    }
+  const vs = `#version 300 es\nprecision highp float;layout(location=0) in vec3 p;layout(location=1) in vec3 c;uniform mat4 mvp;out vec3 vC;void main(){vC=c;gl_Position=mvp*vec4(p,1.0);gl_PointSize=5.0;}`;
+  const fs = `#version 300 es\nprecision highp float;in vec3 vC;out vec4 F;void main(){F=vec4(vC,1.0);}`;
+  
+  function shader(type,src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s,src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s));
+    return s;
+  }
+
+  function program() {
+    const p = gl.createProgram();
+    gl.attachShader(p,shader(gl.VERTEX_SHADER,vs));
+    gl.attachShader(p,shader(gl.FRAGMENT_SHADER,fs));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p));
+    return p;
+  }
+
+  const prog = program(),mvpLoc = gl.getUniformLocation(prog,'mvp');
+  function upload(data,usage = gl.STATIC_DRAW) {
+    const b = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER,b);
+    gl.bufferData(gl.ARRAY_BUFFER,data,usage);
+    return b;
+  }
+
+  function makeVAO(pos,col) {
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const a = upload(pos),b = upload(col);
+    gl.bindBuffer(gl.ARRAY_BUFFER,a);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
+    gl.bindBuffer(gl.ARRAY_BUFFER,b);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1,3,gl.FLOAT,false,0,0);
+    gl.bindVertexArray(null);
+    return {vao,a,b};
+  }
+
+  function makeGrid() {
+    const v = [],max = 50;
+    function line(x1,y1,z1,x2,y2,z2) {v.push(x1,y1,z1,.35,.35,.35,x2,y2,z2,.35,.35,.35);}
+    line(-max,0,0,0,0,0);
+    line(0,0,0,max,0,0);
+    line(0,-max,0,0,0,0);
+    line(0,0,0,0,max,0);
+    line(0,0,-max,0,0,0);
+    line(0,0,0,0,0,max);
+    const data = new Float32Array(v),vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const b = upload(data);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0,3,gl.FLOAT,false,24,0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1,3,gl.FLOAT,false,24,12);
+    gl.bindVertexArray(null);
+    return {vao,b,count:data.length / 6};
+  }
+
+  function perspective(fovy,aspect,near,far) {
+    const f = 1 / Math.tan(fovy / 2),out = new Float32Array(16);
+    out[0] = f / aspect;
+    out[5] = f;
+    out[10] = (far + near) / (near - far);
+    out[11] = -1;
+    out[14] = (2 * far * near) / (near - far);
+    return out;
+  }
+
+  function lookAt(eye,center,up){let zx = eye[0] - center[0],zy = eye[1] - center[1],zz = eye[2] - center[2],n = Math.hypot(zx,zy,zz);
+    zx /= n;
+    zy /= n;
+    zz /= n;
+    let xx = up[1] * zz - up[2] * zy,xy = up[2] * zx - up[0] * zz,xz = up[0] * zy - up[1] * zx;
+    n = Math.hypot(xx,xy,xz);
+    xx /= n;
+    xy /= n;
+    xz /= n;
+    const yx = zy * xz - zz * xy,yy = zz * xx - zx * xz,yz = zx * xy - zy * xx;
+    return new Float32Array([xx,yx,zx,0,xy,yy,zy,0,xz,yz,zz,0,-(xx * eye[0] + xy * eye[1] + xz * eye[2]),-(yx * eye[0] + yy * eye[1] + yz * eye[2]),-(zx * eye[0] + zy * eye[1] + zz * eye[2]),1]);
+  }
+
+  function multiply(a,b) {
+    const o = new Float32Array(16);
+    for(let c = 0;
+    c < 4;
+    c++) for (let r = 0;r < 4;r++)o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4+ 3];
+    return o;
+  }
+
+  let radius = 50,theta = 1.2,phi = .3,dragging=false,lastX = 0,lastY = 0;
+  const dragSpeed = .005,zoomSpeed = 2;
+
+  canvas.addEventListener('pointerdown',e => {
+    dragging = true;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener('pointerup',() => dragging = false);
+  canvas.addEventListener('pointercancel',() => dragging = false);
+  canvas.addEventListener('pointermove',e => {
+    if (dragging) {
+      theta -= (e.clientY - lastY) * dragSpeed;
+      phi += (e.clientX - lastX) * dragSpeed;
+      }
+    lastX = e.clientX;
+    lastY = e.clientY;
+  });
+  canvas.addEventListener('wheel',e => {
+    e.preventDefault();
+    radius = Math.max(2,Math.min(150,radius + Math.sign(e.deltaY) * zoomSpeed));
+  },
+  {passive:false});
+
+  function resize() {
+    const dpr = Math.min(devicePixelRatio || 1,2),w = Math.floor(canvas.clientWidth * dpr),h = Math.floor(canvas.clientHeight * dpr);
+    if (canvas.width !== w || canvas.height !== h){canvas.width = w;
+      canvas.height = h;
+      gl.viewport(0,0,w,h);
+    }
+  }
+  const grid = makeGrid();
+  let particleBuffers = null,particleCount = 0,buildTimer = null,buildVersion = 0;
+
+  function syncControls() {
+    nValue.value = set_n;
+    lValue.value = set_l;
+    mValue.value = set_m;
+    nSlider.value = set_n;
+    lSlider.max = String(set_n - 1);
+    lSlider.value = set_l;
+    mSlider.min = String(-set_l);
+    mSlider.max = String(set_l);
+    mSlider.value = set_m;
+  }
+
+  function updateOrbitalLabel() {
+    const orbital = 'spdfghik'[set_l] || '?';
+    document.getElementById('orbital').textContent = `Orbital: n = ${set_n}, l = ${set_l} (${orbital}), m = ${set_m}, ${particleCount.toLocaleString()} particles`;
+  }
+
+  function rebuild() {
+    const version =++ buildVersion;
+    statusEl.textContent = `n = ${set_n}, l = ${set_l}, m = ${set_m}`;
+    if (particleBuffers) {
+      gl.deleteVertexArray(particleBuffers.vao);
+      gl.deleteBuffer(particleBuffers.a);
+      gl.deleteBuffer(particleBuffers.b);
+      particleBuffers = null;
+    }
+    setTimeout(() => {
+      if (version !== buildVersion) return;
+      try {
+        const particles = generateParticles(set_n,set_l,set_m);
+        if (version !== buildVersion) return;
+        particleBuffers = makeVAO(particles.positions,particles.colors);
+        particleCount = particles.count;
+        statusEl.textContent = particleCount.toLocaleString() + ' particles, n = '+set_n+', l = '+set_l+', m = '+set_m;
+        updateOrbitalLabel();
+        }
+        catch(e) {
+          console.error(e);
+          statusEl.textContent='Error: '+e.message;
+        }
+      },
+      40);
+    }
+
+    function scheduleRebuild() {
+      clearTimeout(buildTimer);
+      buildTimer = setTimeout(rebuild,220);
+    }
+    nSlider.addEventListener('input',() => {
+      set_n = Number(nSlider.value);
+      set_l = Math.min(set_l,set_n - 1);
+      set_m = Math.max(-set_l,Math.min(set_l,set_m));
+      syncControls();
+      scheduleRebuild();
+    });
+
+    lSlider.addEventListener('input',() => {set_l = Number(lSlider.value);
+      set_m = Math.max(-set_l,Math.min(set_l,set_m));
+      syncControls();
+      scheduleRebuild();
+    });
+
+    mSlider.addEventListener('input',() => {
+      set_m = Number(mSlider.value);
+      syncControls();
+      scheduleRebuild();
+    });
+
+    async function start() {
+      syncControls();
+      gl.enable(gl.DEPTH_TEST);
+      gl.clearColor(.1,.12,.15,1);
+      rebuild();
+      function frame() {
+        resize();
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        const eye = [radius * Math.sin(theta) * Math.cos(phi),radius * Math.cos(theta),radius * Math.sin(theta) * Math.sin(phi)];
+        const proj = perspective(45 * Math.PI / 180,canvas.width / canvas.height,.1,200),view = lookAt(eye,[0,0,0],[0,1,0]),mvp = multiply(proj,view);
+        gl.useProgram(prog);
+        gl.uniformMatrix4fv(mvpLoc,false,mvp);
+        gl.bindVertexArray(grid.vao);
+        gl.drawArrays(gl.LINES,0,grid.count);
+        if(particleBuffers){gl.bindVertexArray(particleBuffers.vao);
+        gl.drawArrays(gl.POINTS,0,particleCount);
+      }
+      gl.bindVertexArray(null);
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+  start().catch(e => {
+    console.error(e);
+    statusEl.textContent='Error: '+e.message;
+  });
+  </script>
+
+</body>
+</html>
